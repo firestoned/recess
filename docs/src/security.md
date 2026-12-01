@@ -3,13 +3,8 @@
 
 # Security
 
-## What it never does
-
-{%
-  include-markdown "../../README.md"
-  start="## What it never does"
-  end="## In a cluster"
-%}
+What each project is trusted with, and what never happens, is in
+[the trust model](trust-model.md). This page is where to report a vulnerability.
 
 ## Reporting a vulnerability
 

@@ -13,10 +13,7 @@ on:
     paths: &docs-paths
       - 'docs/**'
       - '*.md'
-      - 'deploy/README.md'
-      - 'assets/theatre.js'
-      - 'assets/agentsandbox.js'
-      - 'scripts/docs-*'
+      - 'Makefile'
       - '.github/workflows/docs.yaml'
       - '.github/requirements/**'
   push:

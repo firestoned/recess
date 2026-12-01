@@ -1,13 +1,14 @@
 # Copyright (c) 2026 Erick Bourgeois, Recess
 # SPDX-License-Identifier: Apache-2.0
 
-# Recess's documentation: MkDocs Material, dressed as Recess itself (a dark blueprint, cyan wire,
-# monospace capitals). The pages are the README and the repository's other documents, pulled in
-# with include-markdown so each has one source; hooks.py points their links at the right page.
+# Recess's documentation: the guide to the platform (banlieue, mediatore and notaio, with
+# Theatre as the window onto it). MkDocs Material, dressed as Theatre draws it (a dark blueprint,
+# cyan wire, monospace capitals). The community pages are the repository's own documents, pulled
+# in with include-markdown so each has one source; hooks.py points their links at the right page.
 
 site_name: Recess
 site_url: https://firestoned.github.io/recess/
-site_description: Walk one workload through mediatore and watch each stage happen, in a browser or a terminal; and every live agent in the cluster, in the same theatre.
+site_description: Recess, where agents go to play. How banlieue, mediatore and notaio make up an agent sandbox platform, and how one agent's run passes through them.
 site_author: Erick Bourgeois
 
 repo_url: https://github.com/firestoned/recess
@@ -78,7 +79,11 @@ markdown_extensions:
       anchor_linenums: true
   - pymdownx.inlinehilite
   - pymdownx.keys
-  - pymdownx.superfences
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
   - pymdownx.tabbed:
       alternate_style: true
 
@@ -94,20 +99,18 @@ extra:
 
 nav:
   - Home: index.md
-  - Views:
-      - AgentSandbox: agentsandbox.md
-      - AgentSandbox Admin: admin.md
-      - Kubernetes: kubernetes.md
-      - Infrastructure layout: layout.md
-      - TUI: tui.md
-  - Run it:
-      - Configuration: configuration.md
-      - In a cluster: cluster.md
-      - Build: build.md
-  - Reference:
-      - Security: security.md
-      - Cross-references: cross-references.md
+  - Architecture: architecture.md
+  - The request flow: request-flow.md
+  - The trust model: trust-model.md
+  - Getting started: getting-started.md
+  - Projects:
+      - banlieue: projects/banlieue.md
+      - mediatore: projects/mediatore.md
+      - notaio: projects/notaio.md
+      - Theatre: projects/theatre.md
+  - Glossary: glossary.md
   - Community:
+      - Security: security.md
       - Contributing: contributing.md
       - Code of Conduct: code-of-conduct.md
       - Governance: governance.md
