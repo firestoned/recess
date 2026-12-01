@@ -44,6 +44,7 @@ budget_tokens: 2000
 - [2026-11-22] `cargo update -p url` alone did not move past 2.5.8 (RUSTSEC-2026-0592); `--precise 2.5.9` did.
 - [2026-11-22] The live cluster's banlieue VMs carry no `status.attestationSubject`: the trust domain comes from the AgentSandbox's `status.record.nodeId` (`spiffe://<td>/spire/agent/tpm/<ek hash>`, whose hash is also the node SVID's). The VM's name and addresses fall back to the AgentSandbox's `status.virtualMachineRef` and `status.addresses` (3d.js `spiffeOf`, `vmOf`).
 - [2026-11-22] In the jail, virtualenv copies pip from the read-only image into `~/.cache/virtualenv/.../CopyPipInstall` keeping its 0555 directories, so `rm -rf ~/.cache` fails (Permission denied) and `set -e` ends the workload. `chmod -R u+w` the tree first.
+- [2026-12-01] The UI moved to firestoned/theatre (~/dev/theatre) with its history, renamed `theatre` (THEATRE_*; RECESS_* and LOW_TIDE_* still read; ~/.config/recess still read). This repo is now only the platform docs site (banlieue + mediatore + notaio, Theatre as the window): summarise and link to each project's docs, never copy them.
 
 ## Do-Not-Repeat
 
@@ -69,3 +70,4 @@ budget_tokens: 2000
 ## Decision Log
 
 <!-- Significant technical decisions with rationale. Why X was chosen over Y. -->
+- [2026-12-01] Split: code to theatre (git history kept via an unrelated-histories merge), recess becomes a platform guide plus links (Erick chose this over aggregating the projects' docs).
