@@ -20,8 +20,6 @@ REPO_URL = "https://github.com/firestoned/recess/blob/main/"
 # Each document that is a page of its own, by its path in the repository.
 PAGES = {
     "README.md": "index.md",
-    "deploy/README.md": "cluster.md",
-    "docs/cross-references.md": "cross-references.md",
     "CONTRIBUTING.md": "contributing.md",
     "CODE_OF_CONDUCT.md": "code-of-conduct.md",
     "SECURITY.md": "security.md",
@@ -29,25 +27,9 @@ PAGES = {
     "MAINTAINERS.md": "maintainers.md",
 }
 
-# The README's sections, by anchor, and the page each is on.
-SECTIONS = {
-    "run": "index.md",
-    "the-3d-page": "agentsandbox.md",
-    "drilling-in": "agentsandbox.md",
-    "arranging-the-theatre": "layout.md",
-    "recording-it": "agentsandbox.md",
-    "the-admin-view": "admin.md",
-    "the-agentsandbox-admin-view": "admin.md",
-    "the-kubernetes-view": "kubernetes.md",
-    "the-tui": "tui.md",
-    "config-file": "configuration.md",
-    "kubernetes-access": "configuration.md",
-    "build": "build.md",
-    "limits": "build.md",
-    "what-it-never-does": "security.md",
-    "in-a-cluster": "cluster.md",
-    "contributing-and-licence": "contributing.md",
-}
+# The README's sections, by anchor, and the page each is on: none today, as the README is the
+# home page's short form rather than a source of other pages.
+SECTIONS: dict[str, str] = {}
 
 LINK = re.compile(r"(\]\()([^)\s]+)(\))")
 FENCE = re.compile(r"^(```|~~~)")

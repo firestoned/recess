@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 # Contributing to Recess
 
 Thank you for helping. This page covers what every contribution needs, how a change gets in,
-and how to build and test it.
+and how to build and preview the site.
 
 By taking part you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md). Security issues
 do **not** go in public issues or pull requests: report them privately as described in
@@ -24,7 +24,7 @@ to submit it under the project's [Apache-2.0 licence](LICENSE).
    every pull request, and a pull request with an unsigned commit cannot merge.
 
 ```sh
-git commit -s -S -m "fix(web): describe the change"
+git commit -s -S -m "docs(request-flow): describe the change"
 ```
 
 To fix commits that are missing either, rewrite your branch before pushing again:
@@ -38,42 +38,42 @@ git push --force-with-lease
 
 - One logical change per pull request.
 - [Conventional Commits](https://www.conventionalcommits.org/) for subjects
-  (`feat(scope): …`, `fix(scope): …`, `docs: …`), kept short, with the detail in the body.
-- Say what changed and why, and how you tested it. For a change to a view, a screenshot or a
-  short recording helps.
-- Tests come with the change, written first for a bug fix.
-- Every source file carries an SPDX header (`SPDX-License-Identifier: Apache-2.0`); CI
-  enforces it.
+  (`docs(scope): …`, `fix(scope): …`), kept short, with the detail in the body.
+- Say what changed and why, and which project's docs or source back it.
+- Every file carries an SPDX header (`SPDX-License-Identifier: Apache-2.0`); CI enforces it.
 
-## Rules worth knowing before you write code
+## What belongs here, and what does not
 
-- **Never show a secret.** No token, refresh material or private key reaches the browser, the
-  terminal or a log; Secrets are read as metadata only. See
-  [What it never does](README.md#what-it-never-does).
+Recess is the guide to the platform as a whole: how banlieue, mediatore and notaio fit
+together, how one agent's run passes through them, and what each is trusted with. It
+summarises and links; it does not copy.
+
+- **Detail belongs to its project.** A CRD's fields, a controller's flags, an install guide:
+  link to [banlieue](https://github.com/firestoned/banlieue),
+  [mediatore](https://github.com/firestoned/mediatore),
+  [notaio](https://github.com/firestoned/notaio) or
+  [Theatre](https://github.com/firestoned/theatre), and fix the detail there.
+- **Every claim has a source.** When a page says how a project behaves, the project's own docs
+  or an ADR say so too; cite the ADR (`ADR-NNNN`) where one decides it. When the projects
+  disagree, open an issue rather than picking one.
 - **Never commit real infrastructure identifiers.** No real hostnames, IP addresses, user
-  names or account IDs in code, tests, docs or commit messages: use placeholders
-  (`bar.foo.io`, the RFC 5737 addresses).
-- **Recess only reads the cluster.** It watches and lists what mediatore and banlieue publish;
-  anything it changes (a claim, its release) goes through mediatore's broker as the signed-in
-  user, never through the Kubernetes API. When a view needs data that is not there, propose the status field
-  upstream (see [docs/cross-references.md](docs/cross-references.md)) rather than working
-  around it.
-- **Both web views share one theatre** (`assets/theatre.js`): a station or an edge common to
-  AgentSandbox and Admin goes there, not into one view.
+  names or account IDs in pages, diagrams or commit messages: use placeholders (`example.com`,
+  the RFC 5737 addresses).
+- **No em-dashes in prose.** Use a colon, a comma, parentheses or a new sentence.
 
-## Building and testing
+## Building and previewing
 
 ```sh
-make check   # fmt, clippy (pedantic, -D warnings), tests, cargo-deny
-make demo    # the scripted run in a browser, no cluster needed
+make docs        # build the site into docs/site (MkDocs Material, strict: a broken link fails)
+make docs-serve  # the same, served with live reload at http://127.0.0.1:8000
+make docs-media  # copy Theatre's demo recordings in, from a ../theatre checkout
 ```
 
-`recess web --demo` serves every view against scripted data, including the Admin view, so most
-UI work needs no cluster. CI (`.github/workflows/build.yaml`) runs the same targets, plus the
-licence headers, commit signatures and cargo-audit.
+CI (`.github/workflows/docs.yaml`) runs `make docs` on every pull request and publishes the
+site to GitHub Pages on each merge to `main`.
 
 ## Getting help
 
-Open a [GitHub issue](https://github.com/firestoned/recess/issues) for bugs and feature
-requests, or a draft pull request to discuss a change in code. How decisions are made, and how
-to become a maintainer, is in [GOVERNANCE.md](GOVERNANCE.md).
+Open a [GitHub issue](https://github.com/firestoned/recess/issues) for a page that is wrong,
+unclear or missing, or a draft pull request to discuss a change. How decisions are made, and
+how to become a maintainer, is in [GOVERNANCE.md](GOVERNANCE.md).

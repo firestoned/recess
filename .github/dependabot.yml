@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Dependency updates, weekly, each ecosystem with a 7-day cooldown (Dependabot waits after a
-# version is published before proposing it). Keeps the SHA-pinned actions current.
+# version is published before proposing it). Keeps the SHA-pinned actions current; the
+# docs' Python tools are pinned in docs/poetry.lock and .github/requirements, by hand.
 
 version: 2
 updates:
@@ -14,26 +15,4 @@ updates:
       default-days: 7
     groups:
       actions:
-        patterns: ["*"]
-
-  # Rust crates. The mediatore git pin is moved by hand, with the broker it runs against.
-  - package-ecosystem: "cargo"
-    directory: "/"
-    schedule:
-      interval: "weekly"
-    cooldown:
-      default-days: 7
-    groups:
-      cargo:
-        patterns: ["*"]
-
-  # The Dockerfile's base images, pinned by digest.
-  - package-ecosystem: "docker"
-    directory: "/"
-    schedule:
-      interval: "weekly"
-    cooldown:
-      default-days: 7
-    groups:
-      docker:
         patterns: ["*"]
