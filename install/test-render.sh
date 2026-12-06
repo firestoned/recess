@@ -133,4 +133,25 @@ for f in sorted(glob.glob(sys.argv[1] + "/*.yaml")):
 assert seen, "no gateway-01-vm-env ConfigMap was applied"
 PY
 
+say "the cloud guard, on Azure"
+sudo() { if [[ "$*" == "tee /usr/local/sbin/recess-cloud-guard" ]]; then cat > "$OUT/recess-cloud-guard"; fi; }
+cloud() { echo azure; }
+cloud_guard
+sudo() { :; }
+sh -n "$OUT/recess-cloud-guard" || fail "the cloud guard does not parse"
+mkdir -p "$OUT/stub"
+# A fake iptables: -C finds nothing, -I is recorded word by word.
+# shellcheck disable=SC2016 # the fake's own $3 and $*
+printf '#!/bin/sh\n[ "$3" = -C ] && exit 1\necho "$*" >> "%s"\n' "$OUT/iptables.log" > "$OUT/stub/iptables"
+chmod +x "$OUT/stub/iptables"
+PATH=$OUT/stub:$PATH sh "$OUT/recess-cloud-guard"
+python3 - "$OUT/iptables.log" <<'PY2' || fail "cloud guard rules"
+import sys
+rules = [l.split() for l in open(sys.argv[1])]
+assert len(rules) == 4, rules
+assert all(r[:4] == ["-t", "raw", "-I", "PREROUTING"] and r[-2:] == ["-j", "DROP"] for r in rules), rules
+assert sum("169.254.0.0/16" in r for r in rules) == 2 and sum("32526" in " ".join(r) for r in rules) == 2
+print("    4 raw PREROUTING drops: link-local from virbr0 and br-up, the WireServer's TCP ports")
+PY2
+
 say "all rendered into $OUT (applied/ holds every manifest a run would apply)"

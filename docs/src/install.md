@@ -64,7 +64,9 @@ provider's unit, the two segment bridges and banlieue's host rules for them.
 ## What you need
 
 - **A bare-metal x86_64 host** with hardware virtualisation and nested virtualisation on (the
-  image builds run inside the k0s VM). banlieue refuses a host that is itself a VM.
+  image builds run inside the k0s VM). banlieue refuses a host that is itself a VM unless told
+  it is a lab (`ALLOW_VIRTUALIZED_HOST=true`). No machine of your own: [On AWS or
+  Azure](install-cloud.md) rents one, with a script for each.
 - **Debian 13** (tested by banlieue) or Ubuntu 24.04 (the script adds banlieue's AppArmor rule
   for swtpm).
 - **48 GiB of memory** at least, 64 GiB to be comfortable: the k0s node takes 24 GiB, each
@@ -136,7 +138,8 @@ so running it again repairs what is missing and leaves the rest. Run one alone w
 
 ### preflight and tools
 
-`preflight` refuses a host that cannot work rather than failing an hour in: a VM, no
+`preflight` refuses a host that cannot work rather than failing an hour in: a VM (unless
+`ALLOW_VIRTUALIZED_HOST=true`), no
 `/dev/kvm`, nested virtualisation off, cgroup v1, less than 46 GiB, or sudo that asks for a
 password. It makes `~/.ssh/id_ed25519` if there is none, for the k0s node.
 
@@ -165,6 +168,11 @@ banlieue's **host rules** (the `BANLIEUE_SBX_*` chains: nothing on `br-sbx` reac
 leaves the bridge) are read from banlieue's own page at the release tag and installed as
 `banlieue-sandbox-segment.service`, ordered before the provider so no sandbox starts without them.
 
+On a **cloud host** (AWS or Azure, read from the DMI), `recess-cloud-guard.service` also keeps
+every VM behind the host's NAT (the k0s node, the gateways) off the cloud's host-local services:
+the metadata service and the rest of `169.254.0.0/16`, and on Azure the WireServer's TCP ports.
+See [On AWS or Azure](install-cloud.md#what-changes-on-a-cloud-host).
+
 Check: `bridge -d link show master br-sbx` once sandboxes run shows `isolated on` for each
 sandbox's tap and not for the gateways'.
 
@@ -192,7 +200,9 @@ from the lab registry with it), and adds `dex.` and `mediatore.` to `/etc/hosts`
 
 ### cluster
 
-banlieue's `bootstrap-k0s-cluster.sh all` with `VM_COUNT=1 NODE_ROLES=controller+worker`: one
+banlieue's `bootstrap-k0s-cluster.sh all` with `VM_COUNT=1 NODE_ROLES=controller+worker` and
+`NESTED_VIRT=all` (with no pure worker, banlieue's default would leave the node without
+`/dev/kvm` for the imagebuilder's pre-lay boot): one
 Kairos VM under Cloud Hypervisor (a `k0s-vm-*` systemd unit; 8 vCPUs, 24 GiB, 150 GB), k0s with
 kube-router on it, and the kubeconfig in the state directory. This VM is not a banlieue
 `VirtualMachine`; it is the cluster banlieue runs in.
@@ -408,5 +418,8 @@ state directory keeps what was done, and the fix goes in the script:
   SPIRE server's address and go unused.
 - **The broker's NetworkPolicy** admits the gateways by the host's address on `virbr0`, which is
   what their traffic carries after the host's NAT.
+- **On Azure**, the host is a VM, so the k0s node runs nested and an image build that boots
+  under KVM runs a level deeper again. It works in principle and is slow; it is the part of a
+  cloud run most likely to time out. See [On AWS or Azure](install-cloud.md#azure).
 - **notaio's newest release** may have no assets for a while after it is tagged; the `notaio`
   stage says so and stops. Set `NOTAIO_VERSION` to the release before.

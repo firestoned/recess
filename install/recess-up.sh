@@ -56,6 +56,7 @@ GITHUB_CLIENT_SECRET=${GITHUB_CLIENT_SECRET:-}
 REQUIRED_GROUP=${REQUIRED_GROUP:-}
 RECESS_STATE=${RECESS_STATE:-$HOME/.local/share/recess}
 STORAGE_PATH=${STORAGE_PATH:-}
+ALLOW_VIRTUALIZED_HOST=${ALLOW_VIRTUALIZED_HOST:-false}
 
 # Pinned add-ons. Change them together with the guide.
 HELM_VERSION=v3.22.1
@@ -148,8 +149,14 @@ stage_preflight() {
     *) warn "tested on Debian 13 and Ubuntu 24.04; this is $PRETTY_NAME" ;;
   esac
   [[ -e /dev/kvm ]] || die "/dev/kvm is missing: enable virtualisation in the firmware"
-  local virt; virt=$(systemd-detect-virt 2>/dev/null || true)
-  [[ "$virt" == none || -z "$virt" ]] || die "this host is itself a VM ($virt); banlieue's Cloud Hypervisor host must be bare metal"
+  local virt; virt=$(systemd-detect-virt --vm 2>/dev/null || true)
+  if [[ -n "$virt" && "$virt" != none ]]; then
+    [[ $ALLOW_VIRTUALIZED_HOST == true ]] \
+      || die "this host is itself a VM ($virt); banlieue's Cloud Hypervisor host must be bare metal.
+    For a lab only (an Azure VM, say), set ALLOW_VIRTUALIZED_HOST=true: unsupported, and slower"
+    warn "this host is a VM ($virt): allowed for a lab (ALLOW_VIRTUALIZED_HOST), unsupported"
+  fi
+  note "cloud: $(cloud)"
   [[ -f /sys/fs/cgroup/cgroup.controllers ]] || die "cgroup v2 is required"
   local nested=/sys/module/kvm_intel/parameters/nested
   [[ -f $nested ]] || nested=/sys/module/kvm_amd/parameters/nested
@@ -225,11 +232,74 @@ stage_host() {
   fi
   segment_bridges
   segment_rules "$bl"
+  cloud_guard
   if ! id -nG | tr ' ' '\n' | grep -qx libvirt; then
     done_mark host
     say "you were added to the libvirt group: log out and back in, then run this again"
     exit 0
   fi
+}
+
+# cloud: the public cloud this host runs in (aws, azure), or none. From the DMI, as
+# systemd-detect-virt and mediatore's images read it.
+cloud() {
+  local vendor tag
+  vendor=$(cat /sys/class/dmi/id/sys_vendor 2>/dev/null || true)
+  tag=$(cat /sys/class/dmi/id/chassis_asset_tag 2>/dev/null || true)
+  if [[ $vendor == "Amazon EC2" ]]; then echo aws
+  elif [[ $tag == 7783-7084-3265-9085-8269-3286-77 ]]; then echo azure
+  else echo none
+  fi
+}
+
+# On a cloud host, the VMs behind this host's NAT (the k0s node on virbr0, the gateways on
+# br-up) must not reach the cloud's host-local services: the instance metadata service
+# (169.254.169.254, and every link-local address) holds the instance's identity and, given a
+# role, its credentials; Azure's WireServer (168.63.129.16, TCP 80 and 32526) its provisioning.
+# Azure's resolver on 168.63.129.16, port 53, stays open: it is the gateways' upstream there.
+# In the raw table, so the rule runs before banlieue's FORWARD chain accepts the uplink.
+cloud_guard() {
+  local c; c=$(cloud)
+  if [[ $c == none ]]; then
+    sudo systemctl disable --now recess-cloud-guard.service >/dev/null 2>&1 || true
+    return 0
+  fi
+  local rules="-i virbr0 -d 169.254.0.0/16 -j DROP
+-i br-up -d 169.254.0.0/16 -j DROP"
+  [[ $c == azure ]] && rules+="
+-i virbr0 -d 168.63.129.16 -p tcp -m multiport --dports 80,32526 -j DROP
+-i br-up -d 168.63.129.16 -p tcp -m multiport --dports 80,32526 -j DROP"
+  sudo tee /usr/local/sbin/recess-cloud-guard >/dev/null <<EOF
+#!/bin/sh
+# Written by recess-up.sh: the lab's VMs never reach this cloud's host-local services.
+set -e
+while read -r rule; do
+  [ -n "\$rule" ] || continue
+  # shellcheck disable=SC2086
+  iptables -t raw -C PREROUTING \$rule 2>/dev/null || iptables -t raw -I PREROUTING \$rule
+done <<'RULES'
+$rules
+RULES
+EOF
+  sudo chmod 0755 /usr/local/sbin/recess-cloud-guard
+  sudo tee /etc/systemd/system/recess-cloud-guard.service >/dev/null <<'EOF'
+[Unit]
+Description=Recess lab: keep the VMs off the cloud's metadata and WireServer
+After=network-pre.target libvirtd.service
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/recess-cloud-guard
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  sudo systemctl daemon-reload
+  sudo systemctl enable --now recess-cloud-guard.service
+  sudo systemctl restart recess-cloud-guard.service
+  note "on $c: the VMs cannot reach 169.254.0.0/16$([[ $c == azure ]] && echo ' or the WireServer')"
 }
 
 # The two bridges of the sandbox segment, persisted with systemd-networkd (which touches only
@@ -332,7 +402,9 @@ stage_ch_host() {
     # Never --force here: it would rotate the EK CA every VM's vTPM chains to.
     note "already a Cloud Hypervisor host (/etc/banlieue/cloud-hypervisor.toml); leaving it as it is"
   else
-    sudo /usr/local/bin/banlieue host cloud-hypervisor install \
+    local virt_flag=()
+    [[ $ALLOW_VIRTUALIZED_HOST == true ]] && virt_flag=(--allow-virtualized-host)
+    sudo /usr/local/bin/banlieue host cloud-hypervisor install "${virt_flag[@]}" \
       --provider-name "$PROVIDER_NAME" \
       --provider-binary /usr/local/bin/banlieue \
       --storage-class "standard=$STORAGE_PATH" \
@@ -384,7 +456,9 @@ stage_cluster() {
   if [[ -s "$KUBECONFIG" ]] && k get nodes >/dev/null 2>&1; then
     note "the cluster answers already"
   else
-    CH_FIRMWARE=$fw VM_COUNT=1 NODE_ROLES=controller+worker VM_PREFIX=recess \
+    # One node and no pure worker: NESTED_VIRT=all, or the node gets no /dev/kvm for the
+    # imagebuilder's pre-lay boot (banlieue's default, imagebuild, picks pure workers only).
+    CH_FIRMWARE=$fw VM_COUNT=1 NODE_ROLES=controller+worker VM_PREFIX=recess NESTED_VIRT=all \
       VCPUS=$NODE_VCPUS MEM_MB=$NODE_MEM_MB DISK_GB=$NODE_DISK_GB \
       KUBECONFIG_OUT=$KUBECONFIG \
       "$bl/scripts/bootstrap-k0s-cluster.sh" all
@@ -1215,7 +1289,7 @@ uplink_dns() {
   if [[ -n $UPLINK_DNS ]]; then printf '%s\n' "$UPLINK_DNS"; return; fi
   local f ns
   for f in /run/systemd/resolve/resolv.conf /etc/resolv.conf; do
-    ns=$(awk '$1 == "nameserver" && $2 !~ /^127\./ && $2 !~ /:/ {print $2; exit}' "$f" 2>/dev/null || true)
+    ns=$(awk '$1 == "nameserver" && $2 !~ /^127\./ && $2 !~ /^169\.254\./ && $2 !~ /:/ {print $2; exit}' "$f" 2>/dev/null || true)
     [[ -n $ns ]] && { printf '%s\n' "$ns"; return; }
   done
   die "no upstream resolver found for the gateways; set UPLINK_DNS"

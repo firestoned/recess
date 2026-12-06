@@ -26,7 +26,7 @@ docs-clean: ## Remove the built site and the docs' virtualenv
 	rm -rf docs/site docs/.venv
 
 lint: ## shellcheck the installer
-	shellcheck -x -S style install/*.sh
+	shellcheck -x -S style install/*.sh install/cloud/*.sh
 
 install-check: ## Render every manifest install/recess-up.sh would apply, with no host or cluster (Linux, network)
 	install/test-render.sh

@@ -17,7 +17,8 @@ shows the same run as a 3D journey, and `--view admin` every agent in a scripted
 
 [Install on bare metal](install.md) builds the whole platform on one bare-metal host with
 Cloud Hypervisor: `install/recess-up.sh` runs the steps below in order, with a lab's values.
-Start there for a lab; read on for what each step is and the guide it comes from.
+No machine to spare: [On AWS or Azure](install-cloud.md) rents one. Start there for a lab;
+read on for what each step is and the guide it comes from.
 
 ## A real deployment, in order
 

@@ -33,6 +33,7 @@ documentation has the detail.
 - [Getting started](docs/src/getting-started.md): the demo first, then the install order;
 - [Install on bare metal](docs/src/install.md): the whole platform on one host, with one script
   (`install/recess-up.sh`).
+- [On AWS or Azure](docs/src/install-cloud.md): the same, on a rented host (`install/cloud/`).
 
 To see it before installing anything, run Theatre's demo: `theatre web --demo`.
 
