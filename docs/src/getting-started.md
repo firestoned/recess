@@ -13,6 +13,12 @@ sandbox being built, the output and the exit, all with placeholder values. `--vi
 shows the same run as a 3D journey, and `--view admin` every agent in a scripted cluster. See
 [Theatre](projects/theatre.md).
 
+## On one host, with one script
+
+[Install on bare metal](install.md) builds the whole platform on one bare-metal host with
+Cloud Hypervisor: `install/recess-up.sh` runs the steps below in order, with a lab's values.
+Start there for a lab; read on for what each step is and the guide it comes from.
+
 ## A real deployment, in order
 
 Recess is assembled from its projects' own install guides. This page says which guide to follow

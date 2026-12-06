@@ -1,12 +1,12 @@
 # Copyright (c) 2026 Erick Bourgeois, Recess
 # SPDX-License-Identifier: Apache-2.0
 #
-# Recess is a documentation site. Every CI step is a target here; .github/workflows only
-# install tools and call make.
+# Recess is a documentation site, and the one-host installer (install/). Every CI step is a
+# target here; .github/workflows only install tools and call make.
 
 .DEFAULT_GOAL := docs
 
-.PHONY: help docs docs-serve docs-media docs-clean
+.PHONY: help docs docs-serve docs-media docs-clean lint install-check
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_.-]+:.*## / {printf "  %-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -24,3 +24,9 @@ docs-media: ## Copy Theatre's demo recordings into docs/media (THEATRE names its
 
 docs-clean: ## Remove the built site and the docs' virtualenv
 	rm -rf docs/site docs/.venv
+
+lint: ## shellcheck the installer
+	shellcheck -x -S style install/*.sh
+
+install-check: ## Render every manifest install/recess-up.sh would apply, with no host or cluster (Linux, network)
+	install/test-render.sh

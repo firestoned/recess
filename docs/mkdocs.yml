@@ -103,6 +103,7 @@ nav:
   - The request flow: request-flow.md
   - The trust model: trust-model.md
   - Getting started: getting-started.md
+  - Install on bare metal: install.md
   - Projects:
       - banlieue: projects/banlieue.md
       - mediatore: projects/mediatore.md
