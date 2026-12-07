@@ -1,0 +1,10 @@
+# Copyright (c) 2026 Erick Bourgeois, recess
+# SPDX-License-Identifier: Apache-2.0
+#
+# gitleaks findings in history reviewed as false positives, one fingerprint each
+# (commit:file:rule:line). Patterns belong in .gitleaks.toml; this is only for one-off
+# occurrences already committed. Every entry was checked: none is a live credential.
+
+# Demo fixtures: a placeholder bootstrap token-secret (0123...) and a demo idTokenFingerprint.
+5c43648827b468f3fb01ca512aa97faafe57c31d:src/cluster.rs:generic-api-key:489
+bad44738500bd6a4128308135b0f093320b562f4:src/demo.rs:generic-api-key:152
