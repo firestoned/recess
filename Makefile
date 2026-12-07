@@ -9,7 +9,7 @@
 .PHONY: help docs docs-serve docs-media docs-clean lint install-check
 
 help: ## Show this help
-	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_.-]+:.*## / {printf "  %-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_.-]+:.*## / {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 docs: ## Build the documentation site into docs/site (MkDocs, strict): needs poetry
 	cd docs && poetry install --no-interaction --quiet && poetry run mkdocs build
@@ -25,13 +25,12 @@ docs-media: ## Copy Theatre's demo recordings into docs/media (THEATRE names its
 docs-clean: ## Remove the built site and the docs' virtualenv
 	rm -rf docs/site docs/.venv
 
-<<<<<<< ours
 lint: ## shellcheck the installer
 	shellcheck -x -S style install/*.sh install/cloud/*.sh
 
 install-check: ## Render every manifest install/recess-up.sh would apply, with no host or cluster (Linux, network)
 	install/test-render.sh
-=======
+
 # ----- Secret scanning (gitleaks) ------------------------------------------------
 #
 # The same gate as bindy's: `make gitleaks` scans the whole git history (CI runs it on
@@ -81,4 +80,3 @@ install-git-hooks: ## Install the pre-commit hook that runs gitleaks on the stag
 	  fi; \
 	  mkdir -p "$$hooks" && ln -sf "$$target" "$$hook" && \
 	  echo "pre-commit hook installed: $$hook -> scripts/pre-commit-gitleaks.sh (bypass: git commit --no-verify)"
->>>>>>> theirs
