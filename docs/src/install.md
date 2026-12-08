@@ -49,13 +49,13 @@ In the cluster:
 
 | Namespace | What runs there | From |
 | --- | --- | --- |
-| `banlieue-system` | controller, operator, imagebuilder, this host's `Provider`, the gateway VMs | banlieue's release |
+| `banlieue-system` | controller, operator, imagebuilder, this host's `Provider`, the gateway VMs, the pool and its sandboxes (`AgentSandbox`es too) | banlieue's release |
 | `mediatore-system` | the broker | mediatore's release |
 | `notaio-system` | the policy controller | notaio's release |
 | `spire-server`, `spire-system` | SPIRE server, controller manager, agents, CSI driver | the hardened SPIRE chart, rendered |
 | `openbao` | OpenBao on PostgreSQL, unsealing itself | notaio's lab OpenBao |
 | `dex` | the issuer | the Dex chart |
-| `sandboxes` | the pool, the sandboxes, the policy bundles | this script |
+| `sandboxes` | the policy bundles (notaio's `SandboxPolicy` and `ExposureCeiling`) | this script |
 | `traefik`, `metallb-system`, `cert-manager`, `local-path-storage`, `registry` | the lab's plumbing | upstream manifests and charts |
 
 On the host: the Cloud Hypervisor VMM and firmware, swtpm and its EK CA, the banlieue
@@ -327,7 +327,7 @@ Check: the gateway appears in `spire-server agent list` as `spiffe://<trust doma
 
 ### pool
 
-`pool-a` in `sandboxes`: `POOL_WARM` warm VMs (up to `POOL_MAX`) of the guest image, addresses
+`pool-a` in `banlieue-system`: `POOL_WARM` warm VMs (up to `POOL_MAX`) of the guest image, addresses
 from `10.240.0.10` to `.99`, ready only when the guest says so (`readiness: GuestReady`) and its
 vTPM has reported. A claim takes one, and it is never handed out twice.
 
@@ -366,7 +366,7 @@ Watch it in [Theatre](projects/theatre.md), with your own credentials:
 
 ```sh
 MEDIATORE_ISSUER=https://dex.recess.internal MEDIATORE_URL=https://mediatore.recess.internal \
-  theatre web --view agentsandbox --namespace sandboxes
+  theatre web --view agentsandbox --namespace banlieue-system
 ```
 
 [The request flow](request-flow.md) explains each step you see.
@@ -377,7 +377,7 @@ There is no single undo, because banlieue has no uninstall for a host. In order:
 
 ```sh
 export KUBECONFIG=~/.local/share/recess/kubeconfig
-kubectl -n sandboxes delete virtualmachinepool pool-a
+kubectl -n banlieue-system delete virtualmachinepool pool-a
 kubectl -n banlieue-system delete virtualmachine -l mediatore.io/role=gateway
 # wait for the provider to remove the VMs, then the cluster:
 CH_FIRMWARE=$(sudo find /opt/banlieue/firmware -name CLOUDHV.fd | tail -n1) VM_COUNT=1 \
