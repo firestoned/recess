@@ -7,7 +7,9 @@
 # ALLOW_VIRTUALIZED_HOST=true: a lab, unsupported by banlieue, and slower than metal.
 #
 #   up      create a resource group holding the VM (Debian 13, 300 GB disk, security type
-#           Standard, no managed identity, SSH from your address only) and copy the installer
+#           Standard, no managed identity) and copy the installer. With TAILSCALE_AUTHKEY
+#           (recommended) it joins your tailnet and no port is open; without, SSH is open to
+#           your address only
 #   ssh     SSH in, with the tunnel for signing in from this laptop
 #   status  what exists
 #   down    delete the resource group, and with it everything up made
@@ -21,7 +23,8 @@ set -Eeuo pipefail
 . "$(dirname "$0")/common.sh"
 
 LAB_NAME=${LAB_NAME:-recess-lab}
-LOCATION=${LOCATION:-$(az config get defaults.location --query value -o tsv 2>/dev/null || true)}
+# Canada by default (canadacentral); set LOCATION to choose another.
+LOCATION=${LOCATION:-canadacentral}
 RESOURCE_GROUP=${RESOURCE_GROUP:-$LAB_NAME}
 # 16 vCPUs, 64 GiB, Intel with nested virtualisation. Standard_E16s_v5 doubles the memory.
 VM_SIZE=${VM_SIZE:-Standard_D16s_v5}
@@ -30,12 +33,20 @@ IMAGE=${IMAGE:-Debian:debian-13:13-gen2:latest}
 ADMIN_USER=${ADMIN_USER:-recess}
 
 address() { az vm show -d -g "$RESOURCE_GROUP" -n "$LAB_NAME" --query publicIps -o tsv; }
+# host_address: the tailnet address when the host is on your tailnet, else its public one.
+host_address() { tailnet_address "$LAB_NAME" 2>/dev/null | grep . || address; }
 
 up() {
   need az ssh scp curl
   [[ -n $LOCATION ]] || die "no location: set LOCATION (az account list-locations -o table)"
+  tailscale_ready
   if ! az vm show -g "$RESOURCE_GROUP" -n "$LAB_NAME" >/dev/null 2>&1; then
-    local cidr; cidr=$(ssh_cidr)
+    local cidr='' ud=() udf=''
+    if [[ -n $TAILSCALE_AUTHKEY ]]; then
+      udf=$(mktemp); tailscale_userdata "$LAB_NAME" > "$udf"; ud=(--custom-data "$udf")
+    else
+      cidr=$(ssh_cidr)
+    fi
     say "$VM_SIZE in $LOCATION, resource group $RESOURCE_GROUP"
     az group create -n "$RESOURCE_GROUP" -l "$LOCATION" --tags "recess-lab=$LAB_NAME" -o none
     # Security type Standard: Trusted Launch is about the VM's own boot chain, which the lab
@@ -45,16 +56,26 @@ up() {
       --image "$IMAGE" --size "$VM_SIZE" --security-type Standard \
       --os-disk-size-gb "$DISK_GB" --storage-sku Premium_LRS \
       --admin-username "$ADMIN_USER" --ssh-key-values "$SSH_PUBKEY" \
-      --public-ip-sku Standard --nsg-rule NONE --tags "recess-lab=$LAB_NAME" -o none
-    az network nsg rule create -g "$RESOURCE_GROUP" --nsg-name "${LAB_NAME}NSG" -n ssh \
-      --priority 100 --direction Inbound --access Allow --protocol Tcp \
-      --source-address-prefixes "$cidr" --destination-port-ranges 22 -o none
-    note "network security group: SSH from $cidr, nothing else"
+      --public-ip-sku Standard --nsg-rule NONE --tags "recess-lab=$LAB_NAME" "${ud[@]}" -o none
+    [[ -n $udf ]] && rm -f "$udf"
+    if [[ -n $TAILSCALE_AUTHKEY ]]; then
+      note "network security group: no inbound rule (SSH over Tailscale)"
+    else
+      az network nsg rule create -g "$RESOURCE_GROUP" --nsg-name "${LAB_NAME}NSG" -n ssh \
+        --priority 100 --direction Inbound --access Allow --protocol Tcp \
+        --source-address-prefixes "$cidr" --destination-port-ranges 22 -o none
+      note "network security group: SSH from $cidr, nothing else"
+    fi
   else
     note "VM $LAB_NAME exists already"
   fi
-  local ip; ip=$(address)
-  [[ $ip =~ ^[0-9.]+$ ]] || die "VM $LAB_NAME has no public address"
+  local ip
+  if [[ -n $TAILSCALE_AUTHKEY ]]; then
+    ip=$(wait_tailnet "$LAB_NAME")
+  else
+    ip=$(address)
+    [[ $ip =~ ^[0-9.]+$ ]] || die "VM $LAB_NAME has no public address"
+  fi
   wait_ssh "$ADMIN_USER@$ip"
   ssh "${ssh_opts[@]}" "$ADMIN_USER@$ip" 'grep -qw vmx /proc/cpuinfo' \
     || die "the VM has no VT-x: $VM_SIZE does not offer nested virtualisation (pick a Dv5 or Ev5 size)"
@@ -67,6 +88,7 @@ down() {
   if az group show -n "$RESOURCE_GROUP" >/dev/null 2>&1; then
     [[ $(az group show -n "$RESOURCE_GROUP" --query 'tags."recess-lab"' -o tsv) == "$LAB_NAME" ]] \
       || die "resource group $RESOURCE_GROUP was not made by this script (no tag recess-lab=$LAB_NAME); not deleting it"
+    leave_tailnet "$ADMIN_USER@$(host_address)"
     say "deleting resource group $RESOURCE_GROUP"
     az group delete -n "$RESOURCE_GROUP" --yes
   fi
@@ -84,6 +106,6 @@ case "${1:-}" in
   up) up ;;
   down) down ;;
   status) status ;;
-  ssh) need az ssh; tunnel "$ADMIN_USER@$(address)" ;;
-  *) sed -n '5,18p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  ssh) need az ssh; tunnel "$ADMIN_USER@$(host_address)" ;;
+  *) sed -n '5,/^# usage/p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

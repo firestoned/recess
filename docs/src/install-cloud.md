@@ -1,9 +1,10 @@
 # On AWS or Azure
 
 No spare machine? Rent the host. [Install on bare metal](install.md) runs unchanged on a cloud
-host: the cloud provides the machine and a public address for SSH, and nothing else. The k0s
+host: the cloud provides the machine and its way out to the internet, and nothing else. The k0s
 node, the sandboxes and the gateways are Cloud Hypervisor VMs on that one host, exactly as on
-your own hardware, and nothing is reachable from the internet but SSH.
+your own hardware. With [Tailscale](#tailscale-recommended), nothing on the host is reachable
+from the internet at all; without it, only SSH, from your address.
 
 Two scripts make the host, copy the installer onto it, and delete everything when you are done:
 
@@ -37,21 +38,78 @@ general-purpose bare metal, so its lab runs nested, which works and is slower.
 - Optionally your own `~/.config/recess/recess.env`: `up` copies it onto the host, and adds the
   lines the cloud needs.
 
-The scripts open port 22 to your address as the internet sees it, found through
-`checkip.amazonaws.com`. Set `SSH_CIDR` to choose the range yourself (an office range, a VPN's
-exit).
+- Recommended: a [Tailscale](https://tailscale.com) account, Tailscale on this machine, and an
+  auth key ([below](#tailscale-recommended)).
+
+## Tailscale (recommended)
+
+With `TAILSCALE_AUTHKEY` set, the host joins your tailnet as it first boots, and the scripts
+open **no inbound port**: the security group (AWS) or network security group (Azure) has no
+rule at all, and `ssh`, the sign-in tunnel and `down` reach the host over the tailnet. The host
+keeps a public address for its outbound traffic only (releases, images, charts). It is the same
+Tailscale banlieue's host bootstrap installs (`INSTALL_TAILSCALE`, `TAILSCALE_AUTHKEY`), from
+Tailscale's own Debian repository.
+
+**1. An account.** Sign up at [login.tailscale.com/start](https://login.tailscale.com/start)
+with Google, Microsoft, GitHub, Apple or an OIDC provider. The free Personal plan is enough for
+a lab. Your account gets a *tailnet*, the private network your machines join.
+
+**2. Tailscale on this machine**, signed in to that tailnet: install it from
+[tailscale.com/download](https://tailscale.com/download), sign in, and check that
+`tailscale status` lists this machine. The scripts use its CLI to find the host on the tailnet
+(on macOS they also look inside `Tailscale.app`).
+
+**3. An auth key.** In the [admin console](https://login.tailscale.com/admin), open
+**Settings**, then **Keys** ([direct link](https://login.tailscale.com/admin/settings/keys)),
+and choose **Generate auth key**:
+
+| Option | Set it to | Why |
+|---|---|---|
+| Description | `recess-lab` | to recognise it later |
+| Reusable | **off** | a one-off key is spent by the host's first boot, so the copy left in the cloud's user data is worthless |
+| Expiration | **1 day** | the shortest that covers `up`; an unused key dies on its own |
+| Ephemeral | **off** | an ephemeral machine is removed when it goes offline, and a host reboot would drop it; `down` removes the host itself |
+| Pre-approved | **on**, if your tailnet requires device approval | the host has no one to approve it |
+| Tags | optional, e.g. `tag:recess-lab` | lets your access policy treat lab hosts apart; the tag must be in `tagOwners` first |
+
+The console shows the key once: `tskey-auth-` followed by the secret. Copy it into your shell,
+not into a file in a repository:
+
+```sh
+read -rs TAILSCALE_AUTHKEY && export TAILSCALE_AUTHKEY    # paste, then Enter
+install/cloud/aws.sh up                                    # or azure.sh up
+```
+
+!!! note "An auth key, not an API access token"
+    The same Keys page also makes **API access tokens** (`tskey-api-...`), which manage a
+    tailnet through Tailscale's API. The scripts need none: a machine joins with an auth key,
+    and `down` removes the host by logging it out (`tailscale logout` on the host). The scripts
+    refuse a key that does not start with `tskey-auth-`.
+
+`up` waits until the host is online in your tailnet (as `recess-lab`, or `LAB_NAME`), then goes
+on over its tailnet address. With MagicDNS on (the default), `ssh admin@recess-lab` works from
+any machine in your tailnet, and `aws.sh ssh` or `azure.sh ssh` opens the sign-in tunnel through
+it.
+
+**Where the key goes.** It travels in the instance's user data (AWS) or custom data (Azure),
+which `cloud-init` reads at first boot. On AWS the user data stays readable through the
+metadata service from the host; the lab's VMs cannot reach that service (see [What changes on a
+cloud host](#what-changes-on-a-cloud-host)), and a one-off key has been spent by then anyway.
+
+**Without Tailscale**, the scripts open port 22 to your address as the internet sees it, found
+through `checkip.amazonaws.com`. Set `SSH_CIDR` to choose the range yourself (an office range,
+a VPN's exit).
 
 ## AWS
 
 ```sh
-export AWS_REGION=ca-central-1        # any region offering the instance type
-install/cloud/aws.sh up
+install/cloud/aws.sh up              # ca-central-1 unless AWS_REGION says otherwise
 ```
 
 `up` creates, all tagged `recess-lab=recess-lab`:
 
-- a key pair from your public key, and a security group in the default VPC allowing SSH from
-  your address and nothing else;
+- a key pair from your public key, and a security group in the default VPC with no inbound
+  rule (with Tailscale) or SSH from your address only;
 - one `c7i.metal-24xl` on Debian's own Debian 13 AMI, with a 300 GB gp3 root volume (the lab's
   storage; Debian grows the filesystem at first boot), **no IAM role**, and the metadata service
   on IMDSv2 only with a hop limit of 1.
@@ -72,7 +130,7 @@ the tunnel of [Signing in from your laptop](install.md#signing-in-from-your-lapt
 
 | Setting | Default | |
 |---|---|---|
-| `AWS_REGION` | the CLI's configured region | |
+| `AWS_REGION` | `ca-central-1` | |
 | `INSTANCE_TYPE` | `c7i.metal-24xl` | any x86_64 `.metal` type with 64 GiB or more |
 | `SUBNET_ID` | the default VPC's choice | pin an availability zone that has the type, or use a VPC of your own |
 | `DISK_GB` | `300` | |
@@ -101,15 +159,15 @@ bare metal, which it is. `ALLOW_VIRTUALIZED_HOST` stays `false`.
 ## Azure
 
 ```sh
-export LOCATION=canadacentral          # any region offering the size
-install/cloud/azure.sh up
+install/cloud/azure.sh up            # canadacentral unless LOCATION says otherwise
 ```
 
 `up` creates a resource group named for the lab, tagged `recess-lab=recess-lab`, holding:
 
 - one `Standard_D16s_v5` VM on `Debian:debian-13:13-gen2:latest`, with a 300 GB Premium SSD,
   security type `Standard`, **no managed identity**, and a public address;
-- a network security group allowing SSH from your address and nothing else.
+- a network security group with no inbound rule (with Tailscale) or SSH from your address
+  only.
 
 `up` then checks that the VM has VT-x (a size without nested virtualisation fails here, not an
 hour later), and copies the installer with `ALLOW_VIRTUALIZED_HOST=true` added to the settings.
@@ -123,7 +181,7 @@ tmux new -A -s recess ~/recess/install/recess-up.sh all
 
 | Setting | Default | |
 |---|---|---|
-| `LOCATION` | the CLI's default location | |
+| `LOCATION` | `canadacentral` | |
 | `VM_SIZE` | `Standard_D16s_v5` | a Dv5 or Ev5 size (Intel, nested virtualisation); `Standard_E16s_v5` doubles the memory |
 | `RESOURCE_GROUP` | `recess-lab` | `down` deletes it only when it carries the script's tag |
 | `DISK_GB` | `300` | |
