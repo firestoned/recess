@@ -67,6 +67,22 @@ segment_rules "$bl"
 grep -q 'BANLIEUE_SBX_NAT' "$GEN/banlieue-sandbox-segment" || fail "host rules incomplete"
 bash -n "$GEN/banlieue-sandbox-segment" || fail "host rules do not parse"
 
+say "Traefik"
+traefik_render
+grep -q 'name: tlsstores.traefik.io' "$GEN/traefik-crds.yaml" || fail "Traefik's CRDs"
+python3 - "$GEN/traefik.yaml" <<'PY' || fail "Traefik render"
+import sys, yaml
+docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
+dep = next(d for d in docs if d["kind"] == "Deployment")
+args = dep["spec"]["template"]["spec"]["containers"][0]["args"]
+assert "--entryPoints.web.http.redirections.entryPoint.to=:443" in args, args
+store = next(d for d in docs if d["kind"] == "TLSStore")
+assert store["spec"]["defaultCertificate"]["secretName"] == "lab-tls"
+svc = next(d for d in docs if d["kind"] == "Service")
+assert svc["metadata"]["annotations"]["metallb.io/loadBalancerIPs"] == "192.168.122.240"
+print("    traefik: http to https, the lab certificate by default, the LB address")
+PY
+
 say "SPIRE"
 stage_spire
 python3 - "$GEN/spire/rendered.yaml" <<'PY' || fail "SPIRE server.conf"
@@ -80,6 +96,9 @@ assert "vault" in conf["plugins"]["UpstreamAuthority"][0]
 sts = next(d for d in yaml.safe_load_all(open(sys.argv[1])) if d and d.get("kind") == "StatefulSet")
 vols = {v["name"] for v in sts["spec"]["template"]["spec"]["volumes"]}
 assert {"upstream-ca", "upstream-token"} <= vols, vols
+svc = next(d for d in yaml.safe_load_all(open(sys.argv[1]))
+           if d and d.get("kind") == "Service" and d["metadata"]["name"] == "spire-server")
+assert svc["spec"]["type"] == "LoadBalancer" and [p["port"] for p in svc["spec"]["ports"]] == [8081], svc["spec"]
 print("    server.conf: NodeAttestor", sorted(na), "+ UpstreamAuthority vault; volumes ok")
 PY
 
@@ -100,6 +119,8 @@ cfg = next(d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"]
 conf = yaml.safe_load(cfg["data"]["mediatore.yaml"])
 assert conf["gateways"] == ["10.240.0.2:8443", "10.240.0.3:8443"], conf["gateways"]
 assert conf["issuers"][0]["allow_any_authenticated"] is True
+assert conf["sandboxes"]["namespace"] == "banlieue-system", conf["sandboxes"]
+assert conf["policy"]["sources"] == {"banlieue-system": {"namespaces": ["sandboxes"]}}, conf["policy"]
 assert len(conf["policy"]["trusted_keys"]) == 2
 ir = next(d for d in docs if d["kind"] == "IngressRoute")
 assert "mediatore.recess.internal" in ir["spec"]["routes"][0]["match"]
@@ -126,9 +147,15 @@ for f in sorted(glob.glob(sys.argv[1] + "/*.yaml")):
     for d in yaml.safe_load_all(open(f)):
         if d and d.get("kind") == "ConfigMap" and d["metadata"]["name"] == "gateway-01-vm-env":
             ud = yaml.safe_load(d["data"]["user-data"])
-            cmd = ud["stages"]["boot"][0]["commands"][0]
-            assert "${IP}/${PREFIX}" in cmd and "$(for n in" in cmd, cmd
-            print("    gateway user-data: boot stage finds its NICs; placeholders kept for banlieue")
+            files = {f["path"]: f["content"] for st in ud["stages"]["initramfs"] for f in st["files"]}
+            script = files["/usr/local/libexec/recess-gateway-nics"]
+            assert "${IP}/${PREFIX}" in script and "$(for n in" in script, script
+            for unit in ("mediatore-gateway-nft", "mediatore-gateway-network"):
+                assert "Requires=recess-gateway-nics.service" in files[f"/etc/systemd/system/{unit}.service.d/10-recess-nics.conf"]
+            assert "Before=mediatore-gateway-nft.service" in files["/etc/systemd/system/recess-gateway-nics.service"]
+            import subprocess
+            subprocess.run(["sh", "-n"], input=script.replace("${", "X{"), text=True, check=True)
+            print("    gateway user-data: NICs named by a unit mediatore's table and network require; placeholders kept")
             seen = True
 assert seen, "no gateway-01-vm-env ConfigMap was applied"
 PY

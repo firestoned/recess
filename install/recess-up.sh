@@ -60,6 +60,7 @@ ALLOW_VIRTUALIZED_HOST=${ALLOW_VIRTUALIZED_HOST:-false}
 
 # Pinned add-ons. Change them together with the guide.
 HELM_VERSION=v3.22.1
+KAIROS_OPERATOR_VERSION=v0.4.0
 CERT_MANAGER_VERSION=v1.21.3
 METALLB_VERSION=v0.16.2
 TRAEFIK_CHART_VERSION=43.1.0
@@ -211,7 +212,10 @@ stage_host() {
   local bl; bl=$(checkout banlieue "v$BANLIEUE_VERSION")
   # libvirt for its NAT bridge (virbr0, with DHCP for the k0s node) and the tools banlieue's
   # cluster bootstrap uses (qemu-img, genisoimage, k0sctl, kubectl). Not cockpit, not tailscale.
-  sudo "$bl/scripts/bootstrap-libvirt-host.sh" base libvirt pools tools
+  # One step per call: the script reads only its first argument.
+  local step
+  for step in base libvirt pools tools; do sudo "$bl/scripts/bootstrap-libvirt-host.sh" "$step"; done
+  command -v virsh >/dev/null || die "libvirt did not install (no virsh); see the output above"
   # MetalLB hands out .240-.250 on the same network: end libvirt's DHCP range below them.
   if sudo virsh net-dumpxml default | grep -q "end='$VIRBR_PREFIX.254'"; then
     sudo virsh net-dumpxml default | sed "s/end='$VIRBR_PREFIX.254'/end='$VIRBR_PREFIX.199'/" > "$GEN/net-default.xml"
@@ -392,7 +396,7 @@ stage_ch_host() {
     local best='' free=0 d f
     for d in /srv /data /home /opt /var/lib; do
       [[ -d $d ]] || continue
-      f=$(df -P --output=avail "$d" | tail -n1)
+      f=$(df --output=avail "$d" | tail -n1)
       (( f > free )) && { free=$f; best=$d; }
     done
     STORAGE_PATH=$best/banlieue/ch
@@ -453,27 +457,52 @@ stage_cluster() {
   local bl fw; bl=$(checkout banlieue "v$BANLIEUE_VERSION")
   fw=$(sudo find /opt/banlieue/firmware -name CLOUDHV.fd | sort | tail -n1)
   [[ -n "$fw" ]] || die "no Cloud Hypervisor firmware under /opt/banlieue/firmware (stage ch-host)"
+  # One node and no pure worker: NESTED_VIRT=all, or the node gets no /dev/kvm for the
+  # imagebuilder's pre-lay boot (banlieue's default, imagebuild, picks pure workers only).
+  # CH_BRIDGE: banlieue checks for a bridge before reading libvirt's network for one.
+  local env=(CH_FIRMWARE="$fw" CH_BRIDGE=virbr0 VM_COUNT=1 NODE_ROLES=controller+worker
+    VM_PREFIX=recess NESTED_VIRT=all VCPUS="$NODE_VCPUS" MEM_MB="$NODE_MEM_MB"
+    DISK_GB="$NODE_DISK_GB" KUBECONFIG_OUT="$KUBECONFIG")
+  local step
   if [[ -s "$KUBECONFIG" ]] && k get nodes >/dev/null 2>&1; then
     note "the cluster answers already"
   else
-    # One node and no pure worker: NESTED_VIRT=all, or the node gets no /dev/kvm for the
-    # imagebuilder's pre-lay boot (banlieue's default, imagebuild, picks pure workers only).
-    CH_FIRMWARE=$fw VM_COUNT=1 NODE_ROLES=controller+worker VM_PREFIX=recess NESTED_VIRT=all \
-      VCPUS=$NODE_VCPUS MEM_MB=$NODE_MEM_MB DISK_GB=$NODE_DISK_GB \
-      KUBECONFIG_OUT=$KUBECONFIG \
-      "$bl/scripts/bootstrap-k0s-cluster.sh" all
+    # banlieue's `all`, one step at a time: its label step runs before the node has
+    # registered, so the labels wait for the node here.
+    for step in vms config apply kubeconfig; do env "${env[@]}" "$bl/scripts/bootstrap-k0s-cluster.sh" "$step"; done
   fi
   await "the node to be Ready" 900 k wait --for=condition=Ready nodes --all --timeout=5s
+  env "${env[@]}" "$bl/scripts/bootstrap-k0s-cluster.sh" label
   k get nodes -o wide
 }
 
 # =========================================================================================
 # addons: storage, the image builder's operator, cert-manager, MetalLB, Traefik, the registry
 # =========================================================================================
+# traefik_render: Traefik's chart, rendered with the lab's values into $GEN/traefik.yaml.
+traefik_render() {
+  cat > "$GEN/traefik-values.yaml" <<EOF
+service:
+  annotations: { metallb.io/loadBalancerIPs: "$LB_TRAEFIK" }
+ports:
+  web: { http: { redirections: { entryPoint: { to: websecure, scheme: https, permanent: true } } } }
+tlsStore:
+  default:
+    defaultCertificate: { secretName: lab-tls }
+ingressClass: { enabled: true, isDefaultClass: true }
+EOF
+  # The CRDs apart: the chart's own TLSStore cannot be applied in the batch that defines its kind.
+  helm show crds traefik --repo https://traefik.github.io/charts --version "$TRAEFIK_CHART_VERSION" \
+    > "$GEN/traefik-crds.yaml"
+  helm template traefik traefik --repo https://traefik.github.io/charts --version "$TRAEFIK_CHART_VERSION" \
+    -n traefik -f "$GEN/traefik-values.yaml" > "$GEN/traefik.yaml"
+}
+
 stage_addons() {
   local bl; bl=$(checkout banlieue "v$BANLIEUE_VERSION")
   # local-path (the default StorageClass) and kairos-operator, for banlieue-imagebuilder.
-  "$bl/scripts/bootstrap-kairos-operator.sh" all
+  KAIROS_OPERATOR_REF="https://github.com/kairos-io/kairos-operator/config/default?ref=$KAIROS_OPERATOR_VERSION" \
+    "$bl/scripts/bootstrap-kairos-operator.sh" all
 
   kapply "https://github.com/cert-manager/cert-manager/releases/download/$CERT_MANAGER_VERSION/cert-manager.yaml" >/dev/null
   k -n cert-manager rollout status deploy/cert-manager-webhook --timeout=300s
@@ -499,18 +528,9 @@ EOF
   k create namespace traefik --dry-run=client -o yaml | kapply >/dev/null
   k -n traefik create secret tls lab-tls --cert="$SECRETS/lab-tls.crt" --key="$SECRETS/lab-tls.key" \
     --dry-run=client -o yaml | kapply >/dev/null
-  cat > "$GEN/traefik-values.yaml" <<EOF
-service:
-  annotations: { metallb.io/loadBalancerIPs: "$LB_TRAEFIK" }
-ports:
-  web: { redirections: { entryPoint: { to: websecure, scheme: https, permanent: true } } }
-tlsStore:
-  default:
-    defaultCertificate: { secretName: lab-tls }
-ingressClass: { enabled: true, isDefaultClass: true }
-EOF
-  helm template traefik traefik --repo https://traefik.github.io/charts --version "$TRAEFIK_CHART_VERSION" \
-    -n traefik --include-crds -f "$GEN/traefik-values.yaml" > "$GEN/traefik.yaml"
+  traefik_render
+  kapply "$GEN/traefik-crds.yaml" >/dev/null
+  k wait --for=condition=Established crd/tlsstores.traefik.io crd/ingressroutes.traefik.io --timeout=120s
   kapply "$GEN/traefik.yaml" >/dev/null
   k -n traefik rollout status deploy/traefik --timeout=300s
 
@@ -623,6 +643,22 @@ HCL
     token_policies=spire-upstream token_ttl=1h >/dev/null
   bao read -field=certificate spire/cert/ca > "$GEN/spire-upstream-root.pem"
 
+  # notaio's setup admits notaio-system alone to OpenBao. SPIRE's server (its upstream CA) and
+  # the broker (its sealing key) need it too; policies add up, so this one only widens ingress.
+  kapply >/dev/null <<'EOF'
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: openbao-recess-clients, namespace: openbao }
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: openbao } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: spire-server } }
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: mediatore-system } }
+      ports: [{ port: 8200, protocol: TCP }]
+EOF
+
   # notaio's public keys, for the broker's policy.trusted_keys.
   for key in notaio notaio-mldsa; do
     bao read -format=json "transit/keys/$key" \
@@ -661,6 +697,9 @@ spire-server:
   persistence: { size: 1Gi }
   service:
     type: LoadBalancer
+    # 8081, SPIRE's own port, which the images' agents and the gateway relay dial (the chart's
+    # default is 443).
+    port: 8081
     annotations: { metallb.io/loadBalancerIPs: "$LB_SPIRE" }
 spire-agent:
   securityContext: { allowPrivilegeEscalation: false }
@@ -775,7 +814,16 @@ stage_banlieue() {
     --dry-run=client -o yaml | kapply >/dev/null
   k -n banlieue-system patch configmap banlieue-imagebuilder-config --type=merge -p "$(jq -n --arg r "$REGISTRY_REPO" \
     '{data: {BANLIEUE_REGISTRY_REPOSITORY: $r, BANLIEUE_REGISTRY_CREDENTIALS_SECRET: "banlieue-registry-push", BANLIEUE_REGISTRY_CA_BUNDLE_CONFIG_MAP: "recess-lab-ca"}}')" >/dev/null
-  k -n banlieue-system rollout restart deploy/banlieue-imagebuilder >/dev/null 2>&1 || true
+  # `banlieue bootstrap imagebuilder` (v0.7.3) renders its Deployment without the envFrom that
+  # deploy/imagebuilder/deployment.yaml has, so the ConfigMap above would go unread and no build
+  # would be pushed ("a cloud-hypervisor source needs a registry"). Add it, once.
+  if ! k -n banlieue-system get deploy banlieue-imagebuilder -o jsonpath='{.spec.template.spec.containers[0].envFrom}' \
+      | grep -q banlieue-imagebuilder-config; then
+    k -n banlieue-system patch deploy banlieue-imagebuilder --type=json -p \
+      '[{"op":"add","path":"/spec/template/spec/containers/0/envFrom","value":[{"configMapRef":{"name":"banlieue-imagebuilder-config"}}]}]' >/dev/null
+  fi
+  k -n banlieue-system rollout restart deploy/banlieue-imagebuilder >/dev/null
+  k -n banlieue-system rollout status deploy/banlieue-imagebuilder --timeout=300s
 
   # This host as a Provider: its classes, its vTPMs, and the EK CA they chain to (checked on
   # the host, never taken from status).
@@ -798,6 +846,9 @@ PY
   kapply "$GEN/provider.yaml" >/dev/null
   # Its credential: a bound ServiceAccount token the provider renews at half its life.
   if ! sudo test -s /etc/banlieue/credentials/token || ! systemctl is-active -q banlieue-provider-cloud-hypervisor; then
+    # The operator makes the Provider's ServiceAccount a moment after the Provider appears.
+    await "the operator to create the Provider's ServiceAccount" 300 \
+      kubectl -n banlieue-system get serviceaccount "banlieue-provider-cloud-hypervisor-$PROVIDER_NAME"
     local cred=$SECRETS/ch-host; rm -rf "$cred"; (umask 077; mkdir -p "$cred")
     banlieue bootstrap cloud-hypervisor-host --provider "$PROVIDER_NAME" --output-dir "$cred"
     sudo install -d -m 0750 -o root -g banlieue /etc/banlieue/credentials
@@ -922,14 +973,19 @@ sts:
   issuer: $BROKER_URL
   kid: recess-lab-1
   signing_key_file: /etc/mediatore-sts/sts.pem
+# The pool and the claims live in banlieue's own namespace, the one banlieue's controller
+# serves without a tenant selector (as mediatore's end-to-end guide does); notaio's policies
+# stay in their own namespace, which policy.sources maps to it.
 sandboxes:
-  namespace: sandboxes
+  namespace: banlieue-system
 policy:
   trusted_keys:
     - { id: "$ed_id", public_key: "$ed_key" }
     - { id: "$ml_id", algorithm: ml-dsa-65, public_key: "$ml_key" }
   signatures: hybrid
   namespaces: [sandboxes]
+  sources:
+    banlieue-system: { namespaces: [sandboxes] }
   egress: shadow
   audiences: shadow
 logs:
@@ -1141,6 +1197,20 @@ users:
     passwd: "$hash"
 stages:
   initramfs:
+    # A lab's window into the guest: the journal is copied to the serial console, which the
+    # host keeps as serial.log under the VM's directory (root only). Nothing else reads a
+    # guest's logs here: its disk is sealed to its vTPM and it has no SSH.
+    - name: recess-console-journal
+      files:
+        - path: /etc/systemd/journald.conf.d/50-recess-console.conf
+          permissions: 0644
+          owner: 0
+          group: 0
+          content: |
+            [Journal]
+            ForwardToConsole=yes
+            TTYPath=/dev/ttyS0
+            MaxLevelConsole=info
     - name: spire-agent-config
       files:
         - path: /etc/spire/bundle.pem
@@ -1212,7 +1282,7 @@ EOF
           group: 0
           content: |
             TRUST_DOMAIN=$TRUST_DOMAIN
-            SANDBOX_IF=recess-sandbox-if
+            SANDBOX_IF=unset-sbx-if
             SANDBOX_PREFIX=24
             DATA_PORT=8443
             RELAY_SPIRE_PORT=3129
@@ -1340,15 +1410,59 @@ data:
               group: 0
               content: |
                 SANDBOX_ADDRESS=$sbx
-      boot:
+        # The NICs' names are not fixed by the class: find them before mediatore's units read
+        # them. Uplink first, sandbox second, in PCI order (the class lists them so). The
+        # gateway's table and its sandbox network require this, so a gateway whose NICs are
+        # not found fails loudly instead of loading a table for an interface that is not there.
         - name: recess-gateway-nics
-          commands:
-            - |
-              nics=\$(for n in /sys/class/net/*; do d=\$(readlink -f \$n/device 2>/dev/null) || continue; case \$(readlink -f \$d/driver) in */virtio_net) echo "\$d \$(basename \$n)";; esac; done | sort | awk '{print \$2}')
-              egress=\$(echo "\$nics" | sed -n 1p); sandbox=\$(echo "\$nics" | sed -n 2p)
-              printf '[Match]\nName=%s\n[Network]\nAddress=\${IP}/\${PREFIX}\nGateway=\${GATEWAY}\nDNS=\${DNS}\n' "\$egress" > /etc/systemd/network/10-egress.network
-              sed -i "s/^SANDBOX_IF=.*/SANDBOX_IF=\$sandbox/" /etc/mediatore-gateway/env
-              networkctl reload || true
+          files:
+            - path: /usr/local/libexec/recess-gateway-nics
+              permissions: 0755
+              owner: 0
+              group: 0
+              content: |
+                #!/bin/sh
+                set -eu
+                nics=\$(for n in /sys/class/net/*; do
+                  d=\$(readlink -f "\$n/device" 2>/dev/null) || continue
+                  case \$(readlink -f "\$d/driver") in */virtio_net) echo "\$d \$(basename "\$n")" ;; esac
+                done | sort | awk '{print \$2}')
+                egress=\$(echo "\$nics" | sed -n 1p); sandbox=\$(echo "\$nics" | sed -n 2p)
+                [ -n "\$egress" ] && [ -n "\$sandbox" ] || { echo "recess-gateway-nics: want two virtio NICs, found: \$nics" >&2; exit 1; }
+                printf '[Match]\nName=%s\n[Network]\nAddress=\${IP}/\${PREFIX}\nGateway=\${GATEWAY}\nDNS=\${DNS}\n' "\$egress" > /run/systemd/network/10-egress.network
+                sed -i "s/^SANDBOX_IF=.*/SANDBOX_IF=\$sandbox/" /etc/mediatore-gateway/env
+                echo "recess-gateway-nics: uplink \$egress, sandbox \$sandbox"
+                networkctl reload || true
+            - path: /etc/systemd/system/recess-gateway-nics.service
+              permissions: 0644
+              owner: 0
+              group: 0
+              content: |
+                [Unit]
+                Description=Recess lab: name the gateway's uplink and sandbox NICs
+                After=systemd-udev-settle.service systemd-networkd.service
+                Wants=systemd-udev-settle.service
+                Before=mediatore-gateway-nft.service mediatore-gateway-network.service
+                [Service]
+                Type=oneshot
+                RemainAfterExit=yes
+                ExecStart=/usr/local/libexec/recess-gateway-nics
+            - path: /etc/systemd/system/mediatore-gateway-nft.service.d/10-recess-nics.conf
+              permissions: 0644
+              owner: 0
+              group: 0
+              content: |
+                [Unit]
+                Requires=recess-gateway-nics.service
+                After=recess-gateway-nics.service
+            - path: /etc/systemd/system/mediatore-gateway-network.service.d/10-recess-nics.conf
+              permissions: 0644
+              owner: 0
+              group: 0
+              content: |
+                [Unit]
+                Requires=recess-gateway-nics.service
+                After=recess-gateway-nics.service
 ---
 apiVersion: banlieue.io/v1alpha1
 kind: VirtualMachine
@@ -1389,13 +1503,16 @@ EOF
 }
 
 # =========================================================================================
-# pool: warm sandboxes on the segment, each with its own address, ready once its guest is
+# pool: warm sandboxes on the segment, each with its own address, ready once its guest is.
+# In banlieue-system: banlieue's controller serves only its own namespace unless it is given a
+# tenant selector (BANLIEUE_NAMESPACE_SELECTOR, with the operator, the Provider's
+# namespaceSelector and the provider's watch scope to match), which a one-host lab does not need.
 # =========================================================================================
 stage_pool() {
   kapply <<EOF >/dev/null
 apiVersion: v1
 kind: ConfigMap
-metadata: { name: sandbox-address, namespace: sandboxes }
+metadata: { name: sandbox-address, namespace: banlieue-system }
 data:
   user-data: |
     stages:
@@ -1411,10 +1528,22 @@ data:
                 Driver=virtio_net
                 [Network]
                 Address=\${IP}/\${PREFIX}
+            # mediatore v0.5.7's spire-bundle-fetch.service names /run/spire in ReadWritePaths
+            # before anything has made it, so its first start fails (226/NAMESPACE) and takes
+            # spire-agent, which requires it, down with it; the retry succeeds but starts
+            # nothing. "-" makes the path optional.
+            - path: /etc/systemd/system/spire-bundle-fetch.service.d/10-recess-run-spire.conf
+              permissions: 0644
+              owner: 0
+              group: 0
+              content: |
+                [Service]
+                ReadWritePaths=
+                ReadWritePaths=-/run/spire
 ---
 apiVersion: banlieue.io/v1alpha1
 kind: VirtualMachinePool
-metadata: { name: pool-a, namespace: sandboxes }
+metadata: { name: pool-a, namespace: banlieue-system }
 spec:
   warmReplicas: $POOL_WARM
   maxReplicas: $POOL_MAX
@@ -1437,7 +1566,7 @@ spec:
       migrationPolicy: never
 EOF
   await "a warm sandbox to be ready" 2700 bash -c \
-    "kubectl -n sandboxes get virtualmachinepool pool-a -o json | jq -e '(.status.readyReplicas // .status.ready // 0) >= 1'"
+    "kubectl -n banlieue-system get virtualmachinepool pool-a -o json | jq -e '(.status.readyReplicas // .status.ready // 0) >= 1'"
   note "pool-a has a warm sandbox"
 }
 
@@ -1465,7 +1594,7 @@ First run, on this host (the browser part: see "Signing in from your laptop" in 
 
 Watch it in Theatre, with the same issuer and broker:
 
-  MEDIATORE_ISSUER=$ISSUER MEDIATORE_URL=$BROKER_URL theatre web --view agentsandbox --namespace sandboxes
+  MEDIATORE_ISSUER=$ISSUER MEDIATORE_URL=$BROKER_URL theatre web --view agentsandbox --namespace banlieue-system
 EOF
 }
 
