@@ -102,6 +102,7 @@ nav:
   - Architecture: architecture.md
   - The request flow: request-flow.md
   - The trust model: trust-model.md
+  - Compared with Agent Substrate: substrate-comparison.md
   - Getting started: getting-started.md
   - Install:
       - On bare metal: install.md

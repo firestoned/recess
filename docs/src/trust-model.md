@@ -165,3 +165,9 @@ These are in the projects' own registers; they are listed here because they cros
   one hop on the cluster network (mediatore R-32).
 - In a homelab, SPIRE and the sandboxes may share one cluster; the enterprise topology puts the
   root SPIRE server on its own identity tier (mediatore ADR-0005, R-7).
+
+## Compared with Agent Substrate
+
+[Compared with Agent Substrate](substrate-comparison.md) reads this trust model against Agent
+Substrate's, from both projects' source: where each roots identity, what each attests, where
+the keys live, and what each binds a sandbox to.
