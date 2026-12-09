@@ -99,20 +99,21 @@ extra:
 
 nav:
   - Home: index.md
-  - Architecture: architecture.md
-  - The request flow: request-flow.md
-  - The trust model: trust-model.md
-  - Compared with Agent Substrate: substrate-comparison.md
-  - Getting started: getting-started.md
-  - Install:
-      - On bare metal: install.md
-      - On AWS or Azure: install-cloud.md
+  - Get started:
+      - Getting started: getting-started.md
+      - Install on bare metal: install.md
+      - Install on AWS or Azure: install-cloud.md
+  - How it works:
+      - Architecture: architecture.md
+      - The request flow: request-flow.md
+      - The trust model: trust-model.md
+      - Compared with Agent Substrate: substrate-comparison.md
+      - Glossary: glossary.md
   - Projects:
       - banlieue: projects/banlieue.md
       - mediatore: projects/mediatore.md
       - notaio: projects/notaio.md
       - Theatre: projects/theatre.md
-  - Glossary: glossary.md
   - Community:
       - Security: security.md
       - Contributing: contributing.md
