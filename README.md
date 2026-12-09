@@ -30,19 +30,14 @@ documentation has the detail.
 - [Architecture](docs/src/architecture.md): what runs where, and the boundaries between projects;
 - [The request flow](docs/src/request-flow.md): one agent's run, end to end;
 - [The trust model](docs/src/trust-model.md): what is sealed where, and what never happens;
+- [Compared with Agent Substrate](docs/src/substrate-comparison.md): a source-level security
+  comparison of the two designs;
 - [Getting started](docs/src/getting-started.md): the demo first, then the install order;
 - [Install on bare metal](docs/src/install.md): the whole platform on one host, with one script
   (`install/recess-up.sh`).
 - [On AWS or Azure](docs/src/install-cloud.md): the same, on a rented host (`install/cloud/`).
 
 To see it before installing anything, run Theatre's demo: `theatre web --demo`.
-
-## Building the site
-
-```sh
-make docs        # build into docs/site (MkDocs Material, strict)
-make docs-serve  # live reload at http://127.0.0.1:8000
-```
 
 ## Contributing and licence
 

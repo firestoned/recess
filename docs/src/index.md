@@ -102,6 +102,7 @@ inbound connection, and everything it reaches goes out through a gateway.
 | see where each component runs and where one project ends and the next begins | [Architecture](architecture.md) |
 | follow one agent's run, step by step, and see which object or credential changes hands | [The request flow](request-flow.md) |
 | know what each party is trusted with, and what never happens | [The trust model](trust-model.md) |
+| weigh Recess against Agent Substrate, read from both projects' source | [Compared with Agent Substrate](substrate-comparison.md) |
 | install the platform, in order | [Getting started](getting-started.md) |
 | look up a term | [Glossary](glossary.md) |
 | see it all without a cluster | `theatre web --demo` ([Theatre](projects/theatre.md)) |
